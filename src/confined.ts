@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configDir, readCredentials, readPairedConfig, type PairedConfig } from "./pairing.ts";
 import type { RegisteredAppOrUrl } from "./mcp/adapters/app-launcher.ts";
-import { VOLUME_COMMANDS, volumeArgs, type VolumeCommand } from "./mcp/adapters/media-control.ts";
+import { PLAYER_METHOD, VOLUME_COMMANDS, volumeArgs, type VolumeCommand } from "./mcp/adapters/media-control.ts";
 
 /**
  * `bun run start:confined` — the daemon in its jail (G5.1–G5.3, GANGLION_DECISIONS 36). Linux only.
@@ -15,8 +15,9 @@ import { VOLUME_COMMANDS, volumeArgs, type VolumeCommand } from "./mcp/adapters/
  *  1. **bubblewrap**: a private view of the filesystem holding only system files, this code, its
  *     config, the approved folders, registered scripts and the screenshots folder. Home, SSH keys,
  *     browser profiles and the real session bus do not exist in there. Own PID namespace.
- *  2. **xdg-dbus-proxy**: the only D-Bus inside reaches the screenshot portal, media players and
- *     notifications. Not systemd, not the shell, nothing that could start a program outside.
+ *  2. **xdg-dbus-proxy**: the only D-Bus inside reaches the screenshot method of the portal, the
+ *     playback methods of media players and notifications (BUS_RULES). Not systemd, not the shell,
+ *     not OpenURI, nothing that could start a program outside.
  *  3. **ganglion-sandbox** (C): Landlock (writes only to /tmp, the screenshots folder and writable
  *     approved folders; TCP connect only to the Brain's port; no TCP listen) and a seccomp filter.
  *
@@ -94,18 +95,33 @@ export function buildSandbox(): string {
   return SANDBOX;
 }
 
-/** The only D-Bus names the jailed daemon may talk to. */
-export const BUS_TALK = ["org.freedesktop.portal.Desktop", "org.freedesktop.Notifications", "org.mpris.MediaPlayer2.*"];
+const PORTAL = "org.freedesktop.portal.Desktop";
+const NOTIFY = "org.freedesktop.Notifications";
+const MPRIS = "org.mpris.MediaPlayer2.*";
 
-async function startBusProxy(): Promise<{ socket: string; proxy: ChildProcess } | undefined> {
-  const address = process.env.DBUS_SESSION_BUS_ADDRESS;
-  if (!address) return undefined;
-  const runtime = process.env.XDG_RUNTIME_DIR ?? "/tmp";
-  const socket = join(runtime, `miobots-ganglion-bus-${process.pid}`);
-  const proxy = spawn("xdg-dbus-proxy", [address, socket, "--filter", ...BUS_TALK.map((name) => `--talk=${name}`)], { stdio: "inherit" });
+/**
+ * The only D-Bus calls the jailed daemon may make, and the only signals it may hear: the methods
+ * the code actually calls, on the object paths it calls them on. `--talk` on the portal would open
+ * all its interfaces (OpenURI, ScreenCast, RemoteDesktop, Camera...) past the broker and Landlock;
+ * on a player it would open `OpenUri`. No `Introspect` anywhere: the code ships its own XML.
+ */
+export const BUS_RULES = [
+  `--call=${PORTAL}=org.freedesktop.portal.Screenshot.Screenshot@/org/freedesktop/portal/desktop`,
+  `--broadcast=${PORTAL}=org.freedesktop.portal.Request.Response@/org/freedesktop/portal/desktop/request/*`,
+  `--call=${NOTIFY}=org.freedesktop.Notifications.Notify@/org/freedesktop/Notifications`,
+  `--call=${NOTIFY}=org.freedesktop.Notifications.CloseNotification@/org/freedesktop/Notifications`,
+  `--broadcast=${NOTIFY}=org.freedesktop.Notifications.ActionInvoked@/org/freedesktop/Notifications`,
+  `--broadcast=${NOTIFY}=org.freedesktop.Notifications.NotificationClosed@/org/freedesktop/Notifications`,
+  ...Object.values(PLAYER_METHOD).map((method) => `--call=${MPRIS}=org.mpris.MediaPlayer2.Player.${method}@/org/mpris/MediaPlayer2`),
+  `--call=${MPRIS}=org.freedesktop.DBus.Properties.Get@/org/mpris/MediaPlayer2`,
+];
+
+/** Starts xdg-dbus-proxy in front of `address`, filtered by BUS_RULES, listening on `socket`. */
+export async function startBusProxy(address: string, socket: string): Promise<ChildProcess> {
+  const proxy = spawn("xdg-dbus-proxy", [address, socket, "--filter", ...BUS_RULES], { stdio: "inherit" });
   for (let i = 0; i < 100 && !existsSync(socket); i++) await new Promise((r) => setTimeout(r, 20));
   if (!existsSync(socket)) throw new Error("xdg-dbus-proxy did not start");
-  return { socket, proxy };
+  return proxy;
 }
 
 /**
@@ -138,7 +154,9 @@ async function main(): Promise<void> {
   const brainUrl = new URL(process.env.BRAIN_WS_URL ?? credentials?.brain_url ?? "ws://127.0.0.1:8080/ws");
   const brainPort = Number(brainUrl.port || (brainUrl.protocol === "wss:" ? 443 : 80));
   buildSandbox();
-  const bus = await startBusProxy();
+  const address = process.env.DBUS_SESSION_BUS_ADDRESS;
+  const busSocket = join(process.env.XDG_RUNTIME_DIR ?? "/tmp", `miobots-ganglion-bus-${process.pid}`);
+  const bus = address ? { socket: busSocket, proxy: await startBusProxy(address, busSocket) } : undefined;
   const pictures = spawnSync("xdg-user-dir", ["PICTURES"], { encoding: "utf8" }).stdout?.trim() || join(homedir(), "Pictures");
   const args = jailArgs({ config, configDirectory: configDir(), brainPort, ...(bus ? { busSocket: bus.socket } : {}), picturesDir: pictures, command: [process.execPath, "src/main.ts"] });
 

@@ -10,6 +10,11 @@ const REQUEST_INTERFACE = "org.freedesktop.portal.Request";
 
 const RESPONSE_TIMEOUT_MS = 30_000;
 
+// What the code calls, as introspection XML, so dbus-next never needs Introspect: the jail's
+// D-Bus proxy allows only the Screenshot call and the Response signal (confined.ts BUS_RULES).
+const SCREENSHOT_XML = `<node><interface name="${SCREENSHOT_INTERFACE}"><method name="Screenshot"><arg type="s" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method></interface></node>`;
+const REQUEST_XML = `<node><interface name="${REQUEST_INTERFACE}"><signal name="Response"><arg type="u"/><arg type="a{sv}"/></signal></interface></node>`;
+
 interface ScreenshotResponse {
   bytes: Buffer;
   mimeType: string;
@@ -37,6 +42,7 @@ export class ScreenshotPortal {
       const object = await bus.getProxyObject(
         PORTAL_DESTINATION,
         PORTAL_PATH,
+        SCREENSHOT_XML,
       );
 
       const screenshot = object.getInterface(SCREENSHOT_INTERFACE) as unknown as {
@@ -98,6 +104,7 @@ if (typeof uri !== "string" || !uri.startsWith("file://")) {
     const requestObject = await bus.getProxyObject(
       PORTAL_DESTINATION,
       requestHandle,
+      REQUEST_XML,
     );
 
     const request = requestObject.getInterface(REQUEST_INTERFACE) as {

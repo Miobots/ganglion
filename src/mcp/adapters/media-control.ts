@@ -15,7 +15,7 @@ import { McpToolError } from "../types.ts";
 export const MEDIA_COMMANDS = ["play_pause", "play", "pause", "next", "previous", "volume_up", "volume_down", "mute_toggle"] as const;
 export type MediaCommand = (typeof MEDIA_COMMANDS)[number];
 
-const PLAYER_METHOD: Partial<Record<MediaCommand, string>> = {
+export const PLAYER_METHOD: Partial<Record<MediaCommand, string>> = {
   play_pause: "PlayPause",
   play: "Play",
   pause: "Pause",
