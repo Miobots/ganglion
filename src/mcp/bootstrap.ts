@@ -12,7 +12,7 @@ import type { ProcessManagementConfiguration } from "./process/types.ts";
 import { AppLauncherAdapter, type AppLauncherPolicy, type RegisteredAppOrUrl } from "./adapters/app-launcher.ts";
 import { MediaControlAdapter, type VolumeCommand } from "./adapters/media-control.ts";
 import { ScriptRunnerAdapter, type RegisteredScript } from "./adapters/script-runner.ts";
-import { ConnectorAdapter } from "./adapters/connectors.ts";
+import { ConnectorAdapter, RESERVED_CONNECTOR_NAMES } from "./adapters/connectors.ts";
 import type { ConnectorConfig } from "../pairing.ts";
 
 export interface GanglionBootstrapOptions extends GanglionMcpServerOptions {
@@ -41,6 +41,10 @@ export async function createGanglionMcpServer(
   ];
   if (options.scripts?.length) adapters.push(new ScriptRunnerAdapter(options.scripts));
   for (const connector of options.connectors ?? []) {
+    if (RESERVED_CONNECTOR_NAMES.includes(connector.name)) {
+      console.warn(`[Ganglion] Connector ${connector.name} skipped: that name belongs to built-in tools`);
+      continue;
+    }
     try {
       adapters.push(await ConnectorAdapter.connect(connector));
     } catch (error) {

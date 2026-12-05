@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { parseTiers } from "../src/tiers.ts";
 import { ConnectorAdapter, parseConnectors, simplifySchema } from "../src/mcp/adapters/connectors.ts";
 import { GanglionMcpServer } from "../src/mcp/server.ts";
+import { createGanglionMcpServer } from "../src/mcp/bootstrap.ts";
 import type { GanglionTransport } from "../src/mcp/types.ts";
 
 const idle = { start: async () => {}, send: async () => {}, close: async () => {} } as unknown as GanglionTransport;
@@ -42,5 +43,17 @@ describe("connectors a human added (G6.2)", () => {
     expect(tool!.description).toContain('connector "echo", added by a human');
     expect(await tool!.handler({ text: "ab", times: 2 }, {})).toMatchObject({ content: [{ type: "text", text: "abab" }] });
     await adapter.stop();
+  }, 20_000);
+
+  it("skips a connector named like a built-in, and a tool whose name is taken, without failing to start", async () => {
+    const server = await createGanglionMcpServer(idle, { connectors: [{ name: "screen", command: process.execPath, args: [join(import.meta.dir, "fixtures/echo-connector.ts")] }] });
+    expect(server.registry.listEnabled().filter((tool) => tool.family === "connector")).toEqual([]);
+    const twins = await ConnectorAdapter.connect({ name: "echo", command: "x" }, async () => ({
+      listTools: async () => ({ tools: [{ name: "Echo Text" }, { name: "echo_text" }] }),
+      callTool: async () => ({}),
+      close: async () => {},
+    }));
+    const withTwins = new GanglionMcpServer(idle, { adapters: [twins] });
+    expect(withTwins.registry.listEnabled().map((tool) => tool.name)).toEqual(["echo.echo_text"]);
   }, 20_000);
 });

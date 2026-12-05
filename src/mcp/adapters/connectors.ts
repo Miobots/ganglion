@@ -20,6 +20,9 @@ export interface ConnectorClient {
 
 const PREFIX = /^[a-z][a-z0-9_-]{0,31}$/;
 
+/** Built-in tool families; a connector by one of these names could pass for a built-in tool. */
+export const RESERVED_CONNECTOR_NAMES: readonly string[] = ["system", "screen", "process", "filesystem"];
+
 export function parseConnectors(value: unknown): ConnectorConfig[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value)) throw new Error("connectors must be a list");

@@ -41,7 +41,14 @@ export class GanglionMcpServer {
     for (const adapter of options.adapters ?? []) {
       if (!adapter.isAvailable()) continue;
       this.lifecycleAdapters.push(adapter);
-      for (const tool of adapter.tools()) this.register(tool);
+      for (const tool of adapter.tools()) {
+        // A connector's tool whose name is taken (two names that normalise alike) is skipped, never fatal.
+        if (adapter.family === "connector" && this.registry.get(tool.name)) {
+          console.warn(`[Ganglion] ${tool.name} skipped: a tool by that name is already registered`);
+          continue;
+        }
+        this.register(tool);
+      }
     }
     this.transport = new InjectedMcpTransport(transport);
   }
