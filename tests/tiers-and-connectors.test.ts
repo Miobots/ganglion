@@ -22,6 +22,12 @@ describe("per-tool tiers (G6.1)", () => {
     expect(server.registry.get("demo.tool")?.permission).toBe("read");
     expect(server.registry.get("demo.tool")?.metadata).toEqual({ "miobots/default_permission": "action" });
   });
+
+  it("never lowers a tool that can't be undone", () => {
+    const tool = (name: string, family: string) => ({ name, description: "d", inputSchema: { type: "object" as const, properties: {} }, permission: "action" as const, family, enabled: true, handler: async () => "ok" });
+    const server = new GanglionMcpServer(idle, { tools: [tool("filesystem.delete", "filesystem"), tool("process.terminate", "confined_process"), tool("run_script", "confined_process")] as never, tiers: { "filesystem.delete": "read", "process.terminate": "read", run_script: "read" } });
+    expect(server.registry.listEnabled().map((t) => [t.name, t.permission])).toEqual([["filesystem.delete", "action"], ["process.terminate", "action"], ["run_script", "read"]]);
+  });
 });
 
 describe("connectors a human added (G6.2)", () => {

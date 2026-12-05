@@ -7,6 +7,11 @@ import type { PermissionTier } from "./mcp/types.ts";
  */
 export type Tiers = Record<string, PermissionTier>;
 
+/** Tools a human may not lower to Read: what they do can't be undone (writing, moving or deleting files, killing a process). */
+export function keepsActionTier(tool: { name: string; family: string; permission: PermissionTier }): boolean {
+  return tool.permission === "action" && (tool.family === "filesystem" || tool.name === "process.terminate");
+}
+
 const TOOL_NAME = /^[a-z0-9._-]+$/;
 
 export function parseTiers(value: unknown): Tiers | undefined {

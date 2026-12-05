@@ -5,6 +5,7 @@ import { parseFilesystemPolicy } from "./mcp/filesystem/policy.ts";
 import { parseAppLauncherPolicy } from "./mcp/adapters/app-launcher.ts";
 import { parseScripts } from "./mcp/adapters/script-runner.ts";
 import { parseConnectors } from "./mcp/adapters/connectors.ts";
+import { keepsActionTier } from "./tiers.ts";
 import { configDir, readPairedConfig, savePairedConfig, type PairedConfig } from "./pairing.ts";
 import type { GanglionTransport, PermissionTier } from "./mcp/types.ts";
 
@@ -62,7 +63,7 @@ async function defaultTools(config: PairedConfig): Promise<{ name: string; tier:
   const server = await createGanglionMcpServer(idle, {
     ...(filesystem ? { filesystem } : {}), ...(appLauncher ? { appLauncher } : {}), ...(scripts ? { scripts } : {}), ...(connectors ? { connectors } : {}),
   });
-  const tools = server.registry.listEnabled().map((tool) => ({ name: tool.name, tier: tool.permission }));
+  const tools = server.registry.listEnabled().filter((tool) => !keepsActionTier(tool)).map((tool) => ({ name: tool.name, tier: tool.permission }));
   await server.close().catch(() => undefined);
   return tools;
 }

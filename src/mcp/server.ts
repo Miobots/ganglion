@@ -6,6 +6,7 @@ import { DefaultToolRegistry } from "./registry.ts";
 import { DefaultPermissionManager } from "./permissions.ts";
 import type { ApprovalProvider, CapabilityAdapter, GanglionTransport, RegisteredTool, ToolSchema } from "./types.ts";
 import { MAX_WIRE_IMAGE_BYTES } from "./adapters/screen-capture.ts";
+import { keepsActionTier } from "../tiers.ts";
 
 export interface GanglionMcpServerOptions {
   name?: string;
@@ -54,7 +55,11 @@ export class GanglionMcpServer {
   }
 
   register(original: RegisteredTool): void {
-    const override = this.tiers[original.name];
+    let override = this.tiers[original.name];
+    if (override === "read" && keepsActionTier(original)) {
+      console.warn(`[Ganglion] ${original.name} stays Action: it can't be undone, so config.json may not lower it`);
+      override = undefined;
+    }
     const tool = override && override !== original.permission
       ? { ...original, permission: override, metadata: { ...(original.metadata ?? {}), "miobots/default_permission": original.permission } }
       : original;
