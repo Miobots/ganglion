@@ -1,12 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { realpath, stat } from "node:fs/promises";
 import { createGanglionMcpServer } from "./mcp/bootstrap.ts";
 import { parseFilesystemPolicy } from "./mcp/filesystem/policy.ts";
 import { parseAppLauncherPolicy } from "./mcp/adapters/app-launcher.ts";
 import { parseScripts } from "./mcp/adapters/script-runner.ts";
 import { parseConnectors } from "./mcp/adapters/connectors.ts";
 import { keepsActionTier } from "./tiers.ts";
-import { configDir, readPairedConfig, savePairedConfig, type PairedConfig } from "./pairing.ts";
+import { approvedFolderPath, configDir, readPairedConfig, savePairedConfig, type PairedConfig } from "./pairing.ts";
 import type { GanglionTransport, PermissionTier } from "./mcp/types.ts";
 
 /**
@@ -32,8 +31,7 @@ export function setTier(config: PairedConfig, tool: string, tier: PermissionTier
 }
 
 export async function addFolder(config: PairedConfig, folder: string): Promise<PairedConfig> {
-  const real = await realpath(folder); // resolve first: the policy compares real paths
-  if (!(await stat(real)).isDirectory()) throw new Error(`Not a folder: ${folder}`);
+  const real = await approvedFolderPath(folder);
   const folders = config.filesystem?.approvedDirectories ?? [];
   if (folders.some((entry) => entry.path === real)) return config;
   return { ...config, filesystem: { ...(config.filesystem ?? {}), approvedDirectories: [...folders, { path: real, allowWrite: false }] } };

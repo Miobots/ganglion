@@ -57,11 +57,23 @@ export async function approvedFolders(folders: string[]): Promise<FilesystemPoli
   if (folders.length === 0) return undefined;
   const approvedDirectories = [];
   for (const folder of folders) {
-    const real = await realpath(folder);
-    if (!(await stat(real)).isDirectory()) throw new Error(`Not a folder: ${folder}`);
-    approvedDirectories.push({ path: real, allowWrite: false });
+    approvedDirectories.push({ path: await approvedFolderPath(folder), allowWrite: false });
   }
   return { approvedDirectories };
+}
+
+/**
+ * A folder's real path, if it may be approved: a directory, and not `/` or anything holding the
+ * home directory, which would hand over SSH keys, browser profiles and credentials.json itself.
+ */
+export async function approvedFolderPath(folder: string): Promise<string> {
+  const real = await realpath(folder); // resolve first: the policy compares real paths
+  if (!(await stat(real)).isDirectory()) throw new Error(`Not a folder: ${folder}`);
+  const home = await realpath(homedir()).catch(() => homedir());
+  if (real === "/" || `${home}/`.startsWith(`${real.replace(/\/$/, "")}/`)) {
+    throw new Error(`${folder} holds the whole home directory or more; approve a folder inside it`);
+  }
+  return real;
 }
 
 export async function savePairing(credentials: Credentials, config: PairedConfig, dir = configDir()): Promise<void> {

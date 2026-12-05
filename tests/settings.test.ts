@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { mkdtempSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { addFolder, removeFolder, runSettings, setTier } from "../src/settings.ts";
 import { readPairedConfig, savePairedConfig } from "../src/pairing.ts";
 
@@ -18,6 +18,9 @@ describe("settings window (G6.1)", () => {
     expect(added.filesystem?.approvedDirectories).toEqual([{ path: realpathSync(folder), allowWrite: false }]);
     expect(removeFolder(added, realpathSync(folder))).toEqual({});
     await expect(addFolder({}, join(folder, "missing"))).rejects.toThrow();
+    await expect(addFolder({}, "/")).rejects.toThrow("home directory");
+    await expect(addFolder({}, homedir())).rejects.toThrow("home directory");
+    await expect(addFolder({}, dirname(homedir()))).rejects.toThrow("home directory");
   });
 
   it("walks the dialogs and saves only config.json", async () => {
