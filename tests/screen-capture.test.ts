@@ -36,6 +36,7 @@ describe("screen capture (G4.1)", () => {
     await tool.handler({ area: "top_left" }, {});
     expect(crops).toEqual(["crop=iw/2:ih/2:0:0"]);
     await expect(tool.handler({ area: "crop=iw:ih:0:0,drawtext" }, {})).rejects.toThrow("area must be one of");
+    await expect(tool.handler({ area: "toString" }, {})).rejects.toThrow("area must be one of");
     crops.length = 0;
     expect(await tool.handler({}, {})).toEqual({ type: "image", mimeType: "image/jpeg", data: Buffer.from([0xff, 0xd8, 0xff, 1]).toString("base64"), sizeBytes: 4 });
   });

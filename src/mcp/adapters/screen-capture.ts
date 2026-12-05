@@ -84,7 +84,7 @@ export class ScreenCaptureAdapter implements CapabilityAdapter {
       enabled: true,
       handler: async (input: unknown) => {
         const area = (input as { area?: unknown })?.area ?? "whole";
-        if (typeof area !== "string" || !(area in SCREEN_AREAS)) {
+        if (typeof area !== "string" || !Object.hasOwn(SCREEN_AREAS, area)) {
           throw new McpToolError("invalid_arguments", `area must be one of: ${Object.keys(SCREEN_AREAS).join(", ")}`);
         }
         const shot = await this.capture();
