@@ -31,6 +31,20 @@ attempt("create a namespace", () => {
   const run = spawnSync("unshare", ["--user", "true"], { encoding: "utf8" });
   if (run.status !== 0) throw new Error(run.stderr.includes("Operation not permitted") ? "EPERM" : `status ${run.status}`);
 });
+// The unshare(1) above uses unshare(2); clone() and clone3() with CLONE_NEWUSER are the other doors.
+const cloneUserns = `
+import ctypes, errno, os, platform, struct
+libc = ctypes.CDLL(None, use_errno=True); libc.syscall.restype = ctypes.c_long
+CLONE, NEWUSER, SIGCHLD = (220 if platform.machine() == "aarch64" else 56), 0x10000000, 17
+def outcome(pid):
+    if pid == 0: os._exit(0)
+    if pid > 0: os.waitpid(pid, 0); return "ok"
+    return "refused: " + errno.errorcode[ctypes.get_errno()]
+print(outcome(libc.syscall(CLONE, NEWUSER | SIGCHLD, 0, 0, 0, 0)))
+print(outcome(libc.syscall(435, ctypes.create_string_buffer(struct.pack("8Q", NEWUSER, 0, 0, 0, SIGCHLD, 0, 0, 0), 64), 64)))`;
+const [viaClone, viaClone3] = spawnSync("python3", ["-c", cloneUserns], { encoding: "utf8" }).stdout.trim().split("\n");
+result["clone a user namespace"] = viaClone ?? "python3 missing";
+result["clone3 a user namespace"] = viaClone3 ?? "python3 missing";
 result["connect to the Brain's port"] = await tcp(Number(brainPort));
 result["connect to any other TCP port"] = await tcp(Number(otherPort));
 result["connect to the real session bus"] = await unix(realBus!);

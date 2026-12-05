@@ -10,7 +10,8 @@
  *      daemon can reach the Brain and nothing else, and can never listen; it cannot signal or
  *      reach abstract Unix sockets outside its own sandbox;
  *   3. installs a seccomp filter that refuses system calls a desktop daemon has no use for
- *      (debugging other processes, mounting, kernel modules, BPF, keyrings, namespaces...).
+ *      (debugging other processes, mounting, kernel modules, BPF, keyrings, namespaces, including
+ *      clone() with namespace flags; clone3() gets ENOSYS so libc falls back to clone()).
  * Every rule is inherited by everything PROGRAM starts. Fails closed: if Landlock is missing, it
  * refuses to run rather than run unconfined.
  */
@@ -21,6 +22,7 @@
 #include <linux/filter.h>
 #include <linux/landlock.h>
 #include <linux/seccomp.h>
+#include <sched.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -87,6 +89,9 @@ static const int denied[] = {
 #endif
 };
 
+/* Every CLONE_NEW* flag clone() takes (the low 32 bits of its first argument, little-endian). */
+#define CLONE_NAMESPACES (CLONE_NEWNS | CLONE_NEWCGROUP | CLONE_NEWUTS | CLONE_NEWIPC | CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWNET)
+
 static void install_seccomp(void) {
 #if defined(__x86_64__)
   const __u32 arch = AUDIT_ARCH_X86_64;
@@ -96,7 +101,7 @@ static void install_seccomp(void) {
 #error "ganglion-sandbox supports x86_64 and aarch64"
 #endif
   const size_t n = sizeof(denied) / sizeof(denied[0]);
-  struct sock_filter filter[8 + 2 * (sizeof(denied) / sizeof(denied[0]))];
+  struct sock_filter filter[16 + 2 * (sizeof(denied) / sizeof(denied[0]))];
   size_t i = 0;
   filter[i++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch));
   filter[i++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, arch, 1, 0);
@@ -107,6 +112,15 @@ static void install_seccomp(void) {
   filter[i++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000, 0, 1);
   filter[i++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS);
 #endif
+  /* clone() may not create namespaces (unshare and setns are refused below). clone3() passes its
+   * flags in memory seccomp cannot read, so it gets ENOSYS and libc falls back to clone(). */
+  filter[i++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_clone, 0, 3);
+  filter[i++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
+  filter[i++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, CLONE_NAMESPACES, 0, 1);
+  filter[i++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM);
+  filter[i++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr));
+  filter[i++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_clone3, 0, 1);
+  filter[i++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS);
   for (size_t k = 0; k < n; k++) {
     filter[i++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (__u32)denied[k], 0, 1);
     filter[i++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM);

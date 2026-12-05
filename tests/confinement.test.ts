@@ -20,6 +20,7 @@ describe("the daemon's jail (G5)", () => {
     const joined = args.join(" ");
     expect(joined).toContain("--ro-bind /srv/docs /srv/docs");
     expect(joined).toContain("--unshare-pid");
+    expect(joined).toContain("--unshare-user --disable-userns");
     expect(joined).toContain("--unsetenv DBUS_SESSION_BUS_ADDRESS");
     expect(joined).toContain("--connect-port 8080");
     const home = process.env.HOME ?? "/home/";
@@ -59,7 +60,7 @@ describe("the daemon's jail (G5)", () => {
     expect(result["read approved file"]).toBe("ok");
     expect(result["connect to the Brain's port"]).toBe("ok");
     expect(result["read config.json"]).toBe("ok");
-    for (const name of ["read a file outside the folders", "write into a read-only approved folder", "read credentials.json", "read a file in the home directory", "write outside /tmp", "create a namespace", "connect to any other TCP port", "connect to the real session bus", "listen on a TCP port"]) {
+    for (const name of ["read a file outside the folders", "write into a read-only approved folder", "read credentials.json", "read a file in the home directory", "write outside /tmp", "create a namespace", "clone a user namespace", "clone3 a user namespace", "connect to any other TCP port", "connect to the real session bus", "listen on a TCP port"]) {
       expect(result[name], name).toStartWith("refused");
     }
     // Home shows only the first step of paths mounted from it (~/.bun for Bun; on CI also the

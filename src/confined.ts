@@ -14,7 +14,9 @@ import { PLAYER_METHOD, VOLUME_COMMANDS, volumeArgs, type VolumeCommand } from "
  * Three layers, outermost first:
  *  1. **bubblewrap**: a private view of the filesystem holding only system files, this code, its
  *     config.json (never credentials.json), the approved folders, registered scripts and the screenshots folder. Home, SSH keys,
- *     browser profiles and the real session bus do not exist in there. Own PID namespace.
+ *     browser profiles and the real session bus do not exist in there. Own PID namespace, and its
+ *     own user namespace with user namespaces disabled inside (bubblewrap 0.8+), so nothing in
+ *     there can create one.
  *  2. **xdg-dbus-proxy**: the only D-Bus inside reaches the screenshot method of the portal, the
  *     playback methods of media players and notifications (BUS_RULES). Not systemd, not the shell,
  *     not OpenURI, nothing that could start a program outside.
@@ -65,7 +67,7 @@ export function jailArgs(options: JailOptions): string[] {
   const writable = ["/tmp", "/dev", ...(options.picturesDir ? [options.picturesDir] : []), ...folders.filter((f) => f.allowWrite).map((f) => f.path)];
 
   const bwrap = [
-    "--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
+    "--die-with-parent", "--new-session", "--unshare-user", "--disable-userns", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
     ...systemBinds(),
     "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
     ...readable.flatMap((path) => ["--ro-bind", path, path]),
