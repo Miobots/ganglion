@@ -6,6 +6,7 @@ import { DefaultToolRegistry } from "./registry.ts";
 import { DefaultPermissionManager } from "./permissions.ts";
 import type { ApprovalProvider, CapabilityAdapter, GanglionTransport, RegisteredTool, ToolSchema } from "./types.ts";
 import { MAX_WIRE_IMAGE_BYTES } from "./adapters/screen-capture.ts";
+import { keepsActionTier } from "../tiers.ts";
 
 export interface GanglionMcpServerOptions {
   name?: string;
@@ -13,6 +14,8 @@ export interface GanglionMcpServerOptions {
   approvalProvider?: ApprovalProvider;
   tools?: RegisteredTool[];
   adapters?: CapabilityAdapter[];
+  /** A human's per-tool overrides (G6.1); applied before the tool is registered or advertised. */
+  tiers?: Record<string, "read" | "action">;
 }
 
 export class GanglionMcpServer {
@@ -24,6 +27,7 @@ export class GanglionMcpServer {
   private readonly startedAdapters: CapabilityAdapter[] = [];
   private started = false;
   private closed = false;
+  private readonly tiers: Record<string, "read" | "action">;
 
   constructor(transport: GanglionTransport, options: GanglionMcpServerOptions = {}) {
     this.server = new McpServer({
@@ -33,16 +37,33 @@ export class GanglionMcpServer {
       maxToolInputElements: 256,
     });
     this.registry = new DefaultToolRegistry(new DefaultPermissionManager(options.approvalProvider));
+    this.tiers = options.tiers ?? {};
     for (const tool of options.tools ?? []) this.register(tool);
     for (const adapter of options.adapters ?? []) {
       if (!adapter.isAvailable()) continue;
       this.lifecycleAdapters.push(adapter);
-      for (const tool of adapter.tools()) this.register(tool);
+      for (const tool of adapter.tools()) {
+        // A connector's tool whose name is taken (two names that normalise alike) is skipped, never fatal.
+        if (adapter.family === "connector" && this.registry.get(tool.name)) {
+          console.warn(`[Ganglion] ${tool.name} skipped: a tool by that name is already registered`);
+          continue;
+        }
+        this.register(tool);
+      }
     }
     this.transport = new InjectedMcpTransport(transport);
   }
 
-  register(tool: RegisteredTool): void {
+  register(original: RegisteredTool): void {
+    let override = this.tiers[original.name];
+    if (override === "read" && keepsActionTier(original)) {
+      console.warn(`[Ganglion] ${original.name} stays Action: it can't be undone, so config.json may not lower it`);
+      override = undefined;
+    }
+    const tool = override && override !== original.permission
+      ? { ...original, permission: override, metadata: { ...(original.metadata ?? {}), "miobots/default_permission": original.permission } }
+      : original;
+    if (tool !== original) console.log(`[Ganglion] ${tool.name}: ${original.permission} → ${tool.permission} (set by a human in config.json)`);
     this.registry.register(tool);
     if (!tool.enabled) return;
     const validator = this.zodInputSchema(tool.inputSchema);
