@@ -6,10 +6,12 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { brokerOpen, buildSandbox, jailArgs, serveBroker } from "../src/confined.ts";
 
-// Needs Linux, bubblewrap that may create namespaces here, a C compiler, and Landlock ABI 4+.
+// Needs Linux, bubblewrap that may create namespaces here, a C compiler, and Landlock ABI 6+
+// (Linux 6.12), without which ganglion-sandbox refuses to run.
 const usable = process.platform === "linux"
   && spawnSync("bwrap", ["--ro-bind", "/", "/", "true"]).status === 0
-  && spawnSync("cc", ["--version"]).status === 0;
+  && spawnSync("cc", ["--version"]).status === 0
+  && spawnSync(buildSandbox(), ["--ro", "/", "--", "true"]).status === 0;
 
 const listen = () => new Promise<Server>((resolve) => { const server = createServer((s) => s.destroy()); server.listen(0, "127.0.0.1", () => resolve(server)); });
 const portOf = (server: Server) => (server.address() as { port: number }).port;

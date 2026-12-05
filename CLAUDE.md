@@ -93,13 +93,17 @@ registered ids; the program and arguments come from the human's `config.json`. N
 that carries a command, a path or extra arguments. `media_control` is Read tier, from a fixed list.
 
 **Run it confined: `bun run start:confined`** (GANGLION_DECISIONS 36). bubblewrap shows the daemon
-only system files, its code and config, the approved folders, registered scripts and the
-screenshots folder; `xdg-dbus-proxy` limits D-Bus to the screenshot portal, notifications and media
-players; `sandbox/ganglion-sandbox.c` adds Landlock (TCP connect to the Brain's port only, no
-listening, writes only where allowed) and seccomp. Registered apps and volume go through a broker
-outside, by name only. **Never mount the real session bus, the PipeWire socket or the home
-directory into the jail, and never let the broker accept anything but a registered app name or a
-fixed volume command.** `bun start` still runs unconfined, for development.
+only system files, its code and `config.json`, the approved folders, registered scripts and the
+screenshots folder, in its own user namespace with user namespaces disabled; the token comes in on
+a pipe the daemon closes at once. `xdg-dbus-proxy` passes only the exact methods the code calls
+(`BUS_RULES`: the Screenshot call, Notify/CloseNotification, player playback) and their signals;
+`sandbox/ganglion-sandbox.c` adds Landlock (TCP connect to the Brain's port only, no listening,
+writes only where allowed, abstract sockets and signals scoped) and seccomp, and **refuses to run
+without Landlock ABI 6** (Linux 6.12). Registered apps and volume go through a broker outside, by
+name only, which answers each request. **Never mount the real session bus, the PipeWire socket,
+the home directory or `credentials.json` into the jail, never give the proxy `--talk` or a
+wildcard method, and never let the broker accept anything but a registered app name or a fixed
+volume command.** `bun start` still runs unconfined, for development.
 
 **The human changes permissions in `bun run settings`** (GANGLION_DECISIONS 35): one tool at a
 time, never a blanket switch; connector tools start at Action. **The laptop can be an approval

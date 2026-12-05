@@ -12,8 +12,8 @@
  *   3. installs a seccomp filter that refuses system calls a desktop daemon has no use for
  *      (debugging other processes, mounting, kernel modules, BPF, keyrings, namespaces, including
  *      clone() with namespace flags; clone3() gets ENOSYS so libc falls back to clone()).
- * Every rule is inherited by everything PROGRAM starts. Fails closed: if Landlock is missing, it
- * refuses to run rather than run unconfined.
+ * Every rule is inherited by everything PROGRAM starts. Fails closed: without Landlock ABI 6 (TCP
+ * rules and abstract-socket/signal scoping, Linux 6.12) it refuses to run rather than run with less.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -35,6 +35,18 @@
 #define FILE_RIGHTS (LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_READ_FILE | \
                      LANDLOCK_ACCESS_FS_TRUNCATE | LANDLOCK_ACCESS_FS_IOCTL_DEV)
 #define READ_RIGHTS (LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR)
+
+/* Landlock ABI 6 ruleset attributes, spelled out so the launcher builds against older kernel headers
+ * too; the running kernel is what is checked. */
+struct ruleset_attr {
+  __u64 handled_access_fs;
+  __u64 handled_access_net;
+  __u64 scoped;
+};
+#ifndef LANDLOCK_SCOPE_SIGNAL
+#define LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET (1ULL << 0)
+#define LANDLOCK_SCOPE_SIGNAL (1ULL << 1)
+#endif
 
 static void die(const char *what) {
   fprintf(stderr, "[sandbox] %s: %s\n", what, strerror(errno));
@@ -151,17 +163,15 @@ int main(int argc, char **argv) {
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) die("no_new_privs");
 
   int abi = (int)syscall(__NR_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
-  if (abi < 4) {
-    fprintf(stderr, "[sandbox] refusing to run: this kernel's Landlock (ABI %d) cannot restrict TCP; need ABI 4 or newer\n", abi);
+  if (abi < 6) {
+    fprintf(stderr, "[sandbox] refusing to run: this kernel's Landlock (ABI %d) cannot restrict TCP and scope abstract sockets and signals; need ABI 6 (Linux 6.12) or newer\n", abi);
     return 126;
   }
   const __u64 handled = fs_rights(abi);
-  struct landlock_ruleset_attr attr = {
+  struct ruleset_attr attr = {
     .handled_access_fs = handled,
     .handled_access_net = LANDLOCK_ACCESS_NET_BIND_TCP | LANDLOCK_ACCESS_NET_CONNECT_TCP,
-#ifdef LANDLOCK_SCOPE_SIGNAL
-    .scoped = abi >= 6 ? (LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET | LANDLOCK_SCOPE_SIGNAL) : 0,
-#endif
+    .scoped = LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET | LANDLOCK_SCOPE_SIGNAL,
   };
   int ruleset = (int)syscall(__NR_landlock_create_ruleset, &attr, sizeof(attr), 0);
   if (ruleset < 0) die("landlock_create_ruleset");
@@ -173,7 +183,7 @@ int main(int argc, char **argv) {
   }
   if (syscall(__NR_landlock_restrict_self, ruleset, 0)) die("landlock_restrict_self");
   close(ruleset);
-  fprintf(stderr, "[sandbox] landlock ABI %d: %d read-only and %d writable paths; TCP connect to %d port(s) only; no TCP listen\n", abi, nro, nrw, nports);
+  fprintf(stderr, "[sandbox] landlock ABI %d: %d read-only and %d writable paths; TCP connect to %d port(s) only; no TCP listen; abstract sockets and signals scoped\n", abi, nro, nrw, nports);
 
   install_seccomp();
   execvp(argv[i], &argv[i]);
