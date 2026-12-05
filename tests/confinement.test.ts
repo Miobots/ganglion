@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { brokerOpen, buildSandbox, jailArgs } from "../src/confined.ts";
 
@@ -62,7 +62,12 @@ describe("the daemon's jail (G5)", () => {
     for (const name of ["read a file outside the folders", "write into a read-only approved folder", "read credentials.json", "read a file in the home directory", "write outside /tmp", "create a namespace", "connect to any other TCP port", "connect to the real session bus", "listen on a TCP port"]) {
       expect(result[name], name).toStartWith("refused");
     }
-    expect(result["what the home directory shows"]).toBe(".bun");
+    // Home shows only the first step of paths mounted from it (~/.bun for Bun; on CI also the
+    // checkout under ~/work), never what the real home holds.
+    const home = homedir();
+    const mounted = new Set(args.filter((arg) => arg.startsWith(`${home}/`)).map((arg) => arg.slice(home.length + 1).split("/")[0]));
+    const shown = result["what the home directory shows"]!.split(",").filter(Boolean);
+    expect(shown.filter((entry) => !mounted.has(entry))).toEqual([]);
   }, 30_000);
 
   it.skipIf(!usable)("hands the daemon its token on a pipe that nothing it starts can read", async () => {
