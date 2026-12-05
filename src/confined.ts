@@ -13,7 +13,7 @@ import { PLAYER_METHOD, VOLUME_COMMANDS, volumeArgs, type VolumeCommand } from "
  *
  * Three layers, outermost first:
  *  1. **bubblewrap**: a private view of the filesystem holding only system files, this code, its
- *     config, the approved folders, registered scripts and the screenshots folder. Home, SSH keys,
+ *     config.json (never credentials.json), the approved folders, registered scripts and the screenshots folder. Home, SSH keys,
  *     browser profiles and the real session bus do not exist in there. Own PID namespace.
  *  2. **xdg-dbus-proxy**: the only D-Bus inside reaches the screenshot method of the portal, the
  *     playback methods of media players and notifications (BUS_RULES). Not systemd, not the shell,
@@ -57,7 +57,9 @@ export function jailArgs(options: JailOptions): string[] {
   const runtime = process.env.XDG_RUNTIME_DIR ?? `/run/user/${process.getuid?.() ?? 1000}`;
   const protocol = resolve(repo, "../miobots-protocol");
   const bunDir = dirname(process.execPath);
-  const readable = [repo, ...(existsSync(protocol) ? [protocol] : []), bunDir, options.configDirectory];
+  const readable = [repo, ...(existsSync(protocol) ? [protocol] : []), bunDir];
+  // config.json only: credentials.json beside it holds the token, which comes in on a pipe instead.
+  const configFile = join(options.configDirectory, "config.json");
   const folders = config.filesystem?.approvedDirectories ?? [];
   const scripts = (config.scripts ?? []).map((script) => script.path);
   const writable = ["/tmp", "/dev", ...(options.picturesDir ? [options.picturesDir] : []), ...folders.filter((f) => f.allowWrite).map((f) => f.path)];
@@ -67,6 +69,7 @@ export function jailArgs(options: JailOptions): string[] {
     ...systemBinds(),
     "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
     ...readable.flatMap((path) => ["--ro-bind", path, path]),
+    "--ro-bind-try", configFile, configFile,
     ...folders.flatMap((folder) => [folder.allowWrite ? "--bind" : "--ro-bind", folder.path, folder.path]),
     ...scripts.flatMap((path) => ["--ro-bind", path, path]),
     ...(options.picturesDir ? ["--bind", options.picturesDir, options.picturesDir] : []),
@@ -160,7 +163,12 @@ async function main(): Promise<void> {
   const pictures = spawnSync("xdg-user-dir", ["PICTURES"], { encoding: "utf8" }).stdout?.trim() || join(homedir(), "Pictures");
   const args = jailArgs({ config, configDirectory: configDir(), brainPort, ...(bus ? { busSocket: bus.socket } : {}), picturesDir: pictures, command: [process.execPath, "src/main.ts"] });
 
-  const jail = spawn("bwrap", args, { stdio: ["inherit", "inherit", "inherit", "pipe"], env: { ...process.env, GANGLION_BROKER_FD: "3" } });
+  // The token goes in on fd 4, which the daemon reads and closes before it starts anything: not a
+  // file in the jail and not an environment variable, so no script or connector can read it.
+  const { GANGLION_TOKEN, ...env } = process.env;
+  const jail = spawn("bwrap", args, { stdio: ["inherit", "inherit", "inherit", "pipe", "pipe"], env: { ...env, GANGLION_BROKER_FD: "3", GANGLION_CREDENTIALS_FD: "4" } });
+  const secret = jail.stdio[4] as NodeJS.WritableStream;
+  secret.end(credentials ? JSON.stringify({ ...credentials, ...(GANGLION_TOKEN ? { token: GANGLION_TOKEN } : {}) }) : "");
   const apps = config.appLauncher?.allowedTargets ?? [];
   const requests = jail.stdio[3];
   if (requests && "on" in requests) {

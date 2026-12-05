@@ -1,3 +1,4 @@
+import { closeSync, readFileSync } from "node:fs";
 import { chmod, mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -86,4 +87,14 @@ export function readCredentials(dir = configDir()): Promise<Credentials | undefi
 
 export function readPairedConfig(dir = configDir()): Promise<PairedConfig | undefined> {
   return readJson<PairedConfig>(join(dir, "config.json"));
+}
+
+/** Reads credentials from an inherited pipe and closes it, so nothing started later inherits it. */
+export function readCredentialsFd(fd: number): Credentials | undefined {
+  try {
+    const text = readFileSync(fd, "utf8");
+    return text ? JSON.parse(text) as Credentials : undefined;
+  } finally {
+    closeSync(fd);
+  }
 }

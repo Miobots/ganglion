@@ -9,11 +9,14 @@ import { createDesktopApprovalSurface } from "./mcp/desktop-approval.ts";
 import { parseTiers } from "./tiers.ts";
 import { parseConnectors } from "./mcp/adapters/connectors.ts";
 import { writeSync } from "node:fs";
-import { readCredentials, readPairedConfig } from "./pairing.ts";
+import { readCredentials, readCredentialsFd, readPairedConfig } from "./pairing.ts";
 import { createGanglionDevApprovalProvider, parseGanglionDevAutoApproveProcessActions } from "./mcp/dev-approval.ts";
 
 // What `bun run pair` saved; environment variables override it for development.
-const credentials = await readCredentials();
+// In the jail (bun run start:confined) they come on a pipe instead: credentials.json is not mounted.
+const credentialsFd = process.env.GANGLION_CREDENTIALS_FD;
+delete process.env.GANGLION_CREDENTIALS_FD;
+const credentials = credentialsFd ? readCredentialsFd(Number(credentialsFd)) : await readCredentials();
 const paired = await readPairedConfig();
 const brainUrl = process.env.BRAIN_WS_URL ?? credentials?.brain_url ?? "ws://127.0.0.1:8080/ws";
 const deviceId = process.env.GANGLION_DEVICE_ID ?? credentials?.device_id;

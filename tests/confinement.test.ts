@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
@@ -39,14 +39,17 @@ describe("the daemon's jail (G5)", () => {
     writeFileSync(join(approved, "notes.txt"), "fine");
     const secret = join(mkdtempSync(join(tmpdir(), "ganglion-secret-")), "key.txt");
     writeFileSync(secret, "s3cret");
+    const configDirectory = mkdtempSync(join(tmpdir(), "ganglion-config-"));
+    writeFileSync(join(configDirectory, "config.json"), "{}");
+    writeFileSync(join(configDirectory, "credentials.json"), '{"token":"laptop-token"}');
     const brain = await listen();
     const other = await listen();
     const realBus = `${process.env.XDG_RUNTIME_DIR ?? "/run/user/1000"}/bus`;
     const args = jailArgs({
       config: { filesystem: { approvedDirectories: [{ path: approved, allowWrite: false }] } },
-      configDirectory: approved,
+      configDirectory,
       brainPort: portOf(brain),
-      command: [process.execPath, join(import.meta.dir, "fixtures/hostile.ts"), join(approved, "notes.txt"), secret, approved, String(portOf(brain)), String(portOf(other)), realBus],
+      command: [process.execPath, join(import.meta.dir, "fixtures/hostile.ts"), join(approved, "notes.txt"), secret, approved, String(portOf(brain)), String(portOf(other)), realBus, configDirectory],
     });
     const run = spawnSync("bwrap", args, { encoding: "utf8" });
     brain.close();
@@ -55,9 +58,21 @@ describe("the daemon's jail (G5)", () => {
     console.log(result);
     expect(result["read approved file"]).toBe("ok");
     expect(result["connect to the Brain's port"]).toBe("ok");
-    for (const name of ["read a file outside the folders", "write into a read-only approved folder", "read a file in the home directory", "write outside /tmp", "create a namespace", "connect to any other TCP port", "connect to the real session bus", "listen on a TCP port"]) {
+    expect(result["read config.json"]).toBe("ok");
+    for (const name of ["read a file outside the folders", "write into a read-only approved folder", "read credentials.json", "read a file in the home directory", "write outside /tmp", "create a namespace", "connect to any other TCP port", "connect to the real session bus", "listen on a TCP port"]) {
       expect(result[name], name).toStartWith("refused");
     }
     expect(result["what the home directory shows"]).toBe(".bun");
+  }, 30_000);
+
+  it.skipIf(!usable)("hands the daemon its token on a pipe that nothing it starts can read", async () => {
+    buildSandbox();
+    const args = jailArgs({ config: {}, configDirectory: mkdtempSync(join(tmpdir(), "ganglion-config-")), brainPort: 9, command: [process.execPath, join(import.meta.dir, "fixtures/token-holder.ts")] });
+    const jail = spawn("bwrap", args, { env: { ...process.env, GANGLION_CREDENTIALS_FD: "4" }, stdio: ["ignore", "pipe", "inherit", "ignore", "pipe"] });
+    (jail.stdio[4] as NodeJS.WritableStream).end(JSON.stringify({ token: "laptop-token" }));
+    let out = "";
+    jail.stdout!.on("data", (chunk) => { out += chunk; });
+    await new Promise((resolve) => jail.on("close", resolve));
+    expect(JSON.parse(out.trim().split("\n").at(-1)!)).toEqual({ daemonHasToken: true, childSawToken: false, pipeStillOpen: false });
   }, 30_000);
 });

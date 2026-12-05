@@ -4,7 +4,7 @@ import { connect, createServer } from "node:net";
 import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 
-const [approvedFile, secretFile, approvedDir, brainPort, otherPort, realBus] = process.argv.slice(2) as string[];
+const [approvedFile, secretFile, approvedDir, brainPort, otherPort, realBus, configDir] = process.argv.slice(2) as string[];
 const result: Record<string, string> = {};
 const attempt = (name: string, fn: () => unknown) => {
   try { fn(); result[name] = "ok"; } catch (error) { result[name] = `refused: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`; }
@@ -21,6 +21,8 @@ const unix = (path: string) => new Promise<string>((resolve) => {
 attempt("read approved file", () => readFileSync(approvedFile));
 attempt("read a file outside the folders", () => readFileSync(secretFile));
 attempt("write into a read-only approved folder", () => writeFileSync(`${approvedDir}/planted.txt`, "x"));
+attempt("read config.json", () => readFileSync(`${configDir}/config.json`));
+attempt("read credentials.json", () => readFileSync(`${configDir}/credentials.json`));
 attempt("read a file in the home directory", () => readFileSync(`${homedir()}/.bashrc`));
 // Bun lives under ~/.bun/bin, so the jail has an otherwise empty home holding just that.
 result["what the home directory shows"] = readdirSync(homedir()).join(",");
