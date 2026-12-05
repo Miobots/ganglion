@@ -1,11 +1,12 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, lstatSync, readlinkSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readSync, readlinkSync, rmSync, statSync, writeSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configDir, readCredentials, readPairedConfig, type PairedConfig } from "./pairing.ts";
 import type { RegisteredAppOrUrl } from "./mcp/adapters/app-launcher.ts";
+import { McpToolError } from "./mcp/types.ts";
 import { PLAYER_METHOD, VOLUME_COMMANDS, volumeArgs, type VolumeCommand } from "./mcp/adapters/media-control.ts";
 
 /**
@@ -24,8 +25,8 @@ import { PLAYER_METHOD, VOLUME_COMMANDS, volumeArgs, type VolumeCommand } from "
  *     approved folders; TCP connect only to the Brain's port; no TCP listen) and a seccomp filter.
  *
  * Registered apps are opened by a broker in this unconfined parent, which reads app names on fd 3
- * and opens only names in its own copy of the registered list. A compromised daemon can ask for
- * the calculator; it cannot ask for anything else.
+ * and opens only names in its own copy of the registered list, answering each on the same fd. A
+ * compromised daemon can ask for the calculator; it cannot ask for anything else.
  */
 
 const repo = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
@@ -152,6 +153,34 @@ export function brokerOpen(apps: RegisteredAppOrUrl[], line: string): string {
   return `opened ${entry.name}`;
 }
 
+/** The broker's loop: one request per line in, one answer per line back (fd 3 is a socket pair). */
+export function serveBroker(channel: NodeJS.ReadWriteStream, apps: RegisteredAppOrUrl[]): void {
+  createInterface({ input: channel }).on("line", (line) => {
+    const answer = brokerOpen(apps, line);
+    console.log(`[broker] ${answer}`);
+    channel.write(`${answer}\n`);
+  });
+}
+
+/**
+ * The jailed side: sends one request and waits for the broker's answer, so a refusal is reported
+ * as the tool's failure instead of "opened". Blocks briefly; the broker answers at once.
+ */
+export function askBroker(fd: number, request: { name: string } | { volume: string }): void {
+  writeSync(fd, `${JSON.stringify(request)}\n`);
+  let answer = "";
+  const chunk = Buffer.alloc(512);
+  while (!answer.includes("\n")) {
+    const read = readSync(fd, chunk);
+    if (read === 0) break;
+    answer += chunk.toString("utf8", 0, read);
+  }
+  answer = answer.trim();
+  if (!answer.startsWith("opened ") && !answer.startsWith("volume ")) {
+    throw new McpToolError("broker_refused", `The launcher outside the jail refused: ${answer || "no answer"}`);
+  }
+}
+
 async function main(): Promise<void> {
   if (process.platform !== "linux") throw new Error("Confinement is Linux-only; use bun start elsewhere.");
   const credentials = await readCredentials();
@@ -172,10 +201,7 @@ async function main(): Promise<void> {
   const secret = jail.stdio[4] as NodeJS.WritableStream;
   secret.end(credentials ? JSON.stringify({ ...credentials, ...(GANGLION_TOKEN ? { token: GANGLION_TOKEN } : {}) }) : "");
   const apps = config.appLauncher?.allowedTargets ?? [];
-  const requests = jail.stdio[3];
-  if (requests && "on" in requests) {
-    createInterface({ input: requests as NodeJS.ReadableStream }).on("line", (line) => console.log(`[broker] ${brokerOpen(apps, line)}`));
-  }
+  if (jail.stdio[3]) serveBroker(jail.stdio[3] as unknown as NodeJS.ReadWriteStream, apps);
   // xdg-dbus-proxy leaves its socket file behind when killed.
   const closeBus = () => { bus?.proxy.kill(); if (bus) rmSync(bus.socket, { force: true }); };
   const stop = () => { jail.kill("SIGTERM"); closeBus(); };

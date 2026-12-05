@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { brokerOpen, buildSandbox, jailArgs } from "../src/confined.ts";
+import { brokerOpen, buildSandbox, jailArgs, serveBroker } from "../src/confined.ts";
 
 // Needs Linux, bubblewrap that may create namespaces here, a C compiler, and Landlock ABI 4+.
 const usable = process.platform === "linux"
@@ -32,6 +32,19 @@ describe("the daemon's jail (G5)", () => {
     expect(brokerOpen([{ name: "calc", type: "app", target: "/bin/true" }], JSON.stringify({ name: "/bin/sh" }))).toContain("refused");
     expect(brokerOpen([], "rm -rf /")).toBe("malformed request");
     expect(brokerOpen([], JSON.stringify({ volume: "set-volume 100" }))).toContain("refused");
+  });
+
+  it("the jailed side hears the broker's answer, so a refusal is the tool's failure", async () => {
+    const asker = `import { askBroker } from ${JSON.stringify(join(import.meta.dir, "../src/confined.ts"))};
+      for (const request of [{ name: "calc" }, { name: "/bin/sh" }]) {
+        try { askBroker(3, request); console.log("done"); } catch (error) { console.log(error.message); }
+      }`;
+    const child = spawn(process.execPath, ["-e", asker], { stdio: ["ignore", "pipe", "inherit", "pipe"] });
+    serveBroker(child.stdio[3] as unknown as NodeJS.ReadWriteStream, [{ name: "calc", type: "app", target: "/bin/true" }]);
+    let out = "";
+    child.stdout!.on("data", (chunk) => { out += chunk; });
+    await new Promise((resolve) => child.on("close", resolve));
+    expect(out.trim().split("\n")).toEqual(["done", 'The launcher outside the jail refused: refused: "/bin/sh" is not registered']);
   });
 
   it.skipIf(!usable)("a hostile program inside fails at everything but its own folder and the Brain (G5.4)", async () => {

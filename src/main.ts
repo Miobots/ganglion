@@ -8,7 +8,7 @@ import { parseScripts } from "./mcp/adapters/script-runner.ts";
 import { createDesktopApprovalSurface } from "./mcp/desktop-approval.ts";
 import { parseTiers } from "./tiers.ts";
 import { parseConnectors } from "./mcp/adapters/connectors.ts";
-import { writeSync } from "node:fs";
+import { askBroker } from "./confined.ts";
 import { readCredentials, readCredentialsFd, readPairedConfig } from "./pairing.ts";
 import { createGanglionDevApprovalProvider, parseGanglionDevAutoApproveProcessActions } from "./mcp/dev-approval.ts";
 
@@ -56,8 +56,8 @@ const mcpServer = await createGanglionMcpServer(transport, {
   ...(paired?.tiers ? { tiers: parseTiers(paired.tiers) } : {}),
   ...(paired?.connectors ? { connectors: parseConnectors(paired.connectors) } : {}),
   ...(brokerFd !== undefined ? {
-    launchApp: async (entry: { name: string }) => { writeSync(brokerFd, `${JSON.stringify({ name: entry.name })}\n`); },
-    setVolume: async (command: string) => { writeSync(brokerFd, `${JSON.stringify({ volume: command })}\n`); },
+    launchApp: async (entry: { name: string }) => askBroker(brokerFd, { name: entry.name }),
+    setVolume: async (command: string) => askBroker(brokerFd, { volume: command }),
   } : {}),
   ...(allowFilesystemActions || allowProcessActions ? {
     approvalProvider: createGanglionDevApprovalProvider({ allowFilesystemActions, allowProcessActions }),
