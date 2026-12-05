@@ -24,10 +24,24 @@ export interface Notifications {
   off(event: string, listener: (...args: never[]) => void): void;
 }
 
-/** Exactly what will run: one line per argument, each value as the JSON the tool receives. */
+/** Arguments that say what a call acts on; shown first so a long one can't push them out of view. */
+const TARGET_KEYS = ["path", "source", "destination", "name", "id", "pid"];
+const MAX_VALUE = 300;
+const MAX_BODY = 1_500;
+
+const clip = (text: string, max: number) => text.length > max ? `${text.slice(0, max)}… (${text.length - max} more characters)` : text;
+/** Notification bodies are markup: a value like `<b>` must show as text, not hide what follows. */
+const escapeMarkup = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/**
+ * Exactly what will run: one line per argument, each value as the JSON the tool receives, the
+ * target (path, name...) first. Long values and bodies are cut with a count of what was left out.
+ */
 export function approvalBody(request: ApprovalPayload): string {
-  const args = Object.keys(request.args).sort().map((key) => `${key}: ${JSON.stringify(request.args[key])}`);
-  return [request.tool_name, ...args].join("\n");
+  const rank = (key: string) => (TARGET_KEYS.includes(key) ? TARGET_KEYS.indexOf(key) : TARGET_KEYS.length);
+  const keys = Object.keys(request.args).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  const args = keys.map((key) => `${key}: ${clip(JSON.stringify(request.args[key]), MAX_VALUE)}`);
+  return escapeMarkup(clip([request.tool_name, ...args].join("\n"), MAX_BODY));
 }
 
 export function createDesktopApprovalSurface(connect: () => Promise<Notifications> = connectNotifications): ApprovalSurface {

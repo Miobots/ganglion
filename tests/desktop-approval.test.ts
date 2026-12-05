@@ -37,6 +37,10 @@ describe("desktop approval surface (G2.3)", () => {
     setTimeout(() => dismissed.events.emit("NotificationClosed", 7, 2), 5);
     expect(await answer).toBeUndefined();
     expect(approvalBody({ ...request, args: { b: 1, a: "x" } })).toBe('run_script\na: "x"\nb: 1');
+    const body = approvalBody({ ...request, tool_name: "filesystem.write_file", args: { content: `<i>${"x".repeat(400)}`, path: "/docs/a&b.txt" } });
+    expect(body).toStartWith('filesystem.write_file\npath: "/docs/a&amp;b.txt"\ncontent: "&lt;i&gt;xxx');
+    expect(body).toContain("… (");
+    expect(body).not.toContain("<i>");
   });
 
   it("offers itself in the hello and answers sys.approval on the same connection", async () => {
